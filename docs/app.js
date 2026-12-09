@@ -23,7 +23,7 @@ const dayKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate
 const fromKey = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
 const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const pct = (a, b) => (b ? Math.round((100 * a) / b) + '%' : '–');
-const fmtDay = k => fromKey(k).toLocaleDateString('pl-PL', { day: 'numeric', month: 'short' });
+const fmtDay = k => fromKey(k).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const signed = n => (n > 0 ? '+' : n < 0 ? '−' : '±') + Math.abs(n);
 
 function byDay() {
@@ -84,7 +84,7 @@ function syncBoard(lastMove, movable) {
 function renderTraining() {
   view.className = 'training';
   view.innerHTML = `
-    <div class="topbar"><span>Ranking <b id="rating"></b></span><span>Dziś <b id="today"></b></span></div>
+    <div class="topbar"><span>Rating <b id="rating"></b></span><span>Today <b id="today"></b></span></div>
     <div class="board-box"><div id="board"></div></div>
     <div class="panel" id="panel"></div>`;
   updateTopbar();
@@ -122,12 +122,12 @@ function startPosition(pos) {
     premovable: { enabled: false },
     drawable: { enabled: false },
   });
-  const who = color === 'white' ? 'białych' : 'czarnych';
+  const who = color === 'white' ? 'White' : 'Black';
   setPanel(`
-    <div class="prompt"><span class="side-dot ${color}"></span>Ruch ${who}. Czy jest tu taktyka?</div>
+    <div class="prompt"><span class="side-dot ${color}"></span>${who} to move. Is there a tactic?</div>
     <div class="btn-row">
-      <button class="btn" data-act="tactic">Jest taktyka</button>
-      <button class="btn" data-act="equal">Pozycja równa</button>
+      <button class="btn" data-act="tactic">Tactic</button>
+      <button class="btn" data-act="equal">Equal</button>
     </div>`);
 }
 
@@ -147,8 +147,8 @@ const actions = {
     tr.phase = 'solve';
     syncBoard(tr.pos.last ? [tr.pos.last.slice(0, 2), tr.pos.last.slice(2, 4)] : undefined, true);
     const color = colorOf(tr.game);
-    setPanel(`<div class="prompt"><span class="side-dot ${color}"></span>Tak, jest taktyka. Znajdź ją.</div>
-      <div class="note">Wykonaj ruch na szachownicy.</div>`);
+    setPanel(`<div class="prompt"><span class="side-dot ${color}"></span>Yes, there is a tactic. Find it.</div>
+      <div class="note">Make your move on the board.</div>`);
   },
   equal() {
     if (tr.phase !== 'classify') return;
@@ -159,14 +159,27 @@ const actions = {
     tr.practice = true;
     syncBoard(tr.pos.last ? [tr.pos.last.slice(0, 2), tr.pos.last.slice(2, 4)] : undefined, true);
     setPanel(`
-      <div class="verdict bad"><span class="icon">✕</span>Błąd: tu była taktyka
-        <span class="delta">ranking ${signed(delta)}</span></div>
-      <div class="note">Znajdź ją teraz na szachownicy, już bez wpływu na ranking.</div>
-      <div class="btn-row"><button class="btn small" data-act="solution">Pokaż rozwiązanie</button>
-        <button class="btn small" data-act="next">Pomiń</button></div>`);
+      <div class="verdict bad"><span class="icon">✕</span>Wrong: there was a tactic
+        <span class="delta">rating ${signed(delta)}</span></div>
+      <div class="note">Find it on the board now. This no longer affects your rating.</div>
+      <div class="btn-row"><button class="btn small" data-act="solution">Show solution</button>
+        <button class="btn small" data-act="next">Skip</button></div>`);
   },
   next() { startPosition(pickNext()); updateTopbar(); },
   solution() { playSolution(); },
+  retry() {
+    // another go at the same puzzle; the rated attempt is already recorded
+    renderToken++;
+    tr.game = new Chess(tr.pos.fen);
+    tr.step = 0;
+    tr.phase = 'solve';
+    tr.practice = true;
+    syncBoard(tr.pos.last ? [tr.pos.last.slice(0, 2), tr.pos.last.slice(2, 4)] : undefined, true);
+    setPanel(`<div class="prompt"><span class="side-dot ${colorOf(tr.game)}"></span>Try again</div>
+      <div class="note">Unrated: this attempt does not affect your rating.</div>
+      <div class="btn-row"><button class="btn small" data-act="solution">Show solution</button>
+        <button class="btn small" data-act="next">Skip</button></div>`);
+  },
 };
 
 function onUserMove(orig, dest) {
@@ -181,8 +194,8 @@ function askPromotion(orig, dest) {
   const color = colorOf(tr.game);
   const box = document.createElement('div');
   box.className = 'promo cg-wrap';
-  box.innerHTML = `<div class="choices" role="dialog" aria-label="Wybierz figurę">${
-    [['q', 'queen', 'hetman'], ['r', 'rook', 'wieża'], ['b', 'bishop', 'goniec'], ['n', 'knight', 'skoczek']]
+  box.innerHTML = `<div class="choices" role="dialog" aria-label="Choose a piece">${
+    [['q', 'queen', 'queen'], ['r', 'rook', 'rook'], ['b', 'bishop', 'bishop'], ['n', 'knight', 'knight']]
       .map(([p, cls, name]) => `<button data-p="${p}" aria-label="${name}"><piece class="${cls} ${color}"></piece></button>`)
       .join('')}</div>`;
   box.onclick = e => {
@@ -238,23 +251,24 @@ function finish(ok, clsOk) {
   let title, detail = '', extra = '';
   const fenUrl = pos.fen.replace(/ /g, '_');
   const side = pos.fen.split(' ')[1] === 'w' ? 'white' : 'black';
-  let link = `<a href="https://lichess.org/analysis/standard/${fenUrl}?color=${side}" target="_blank" rel="noopener">Analiza na lichess</a>`;
+  let link = `<a href="https://lichess.org/analysis/standard/${fenUrl}?color=${side}" target="_blank" rel="noopener">Analyse on lichess</a>`;
   if (pos.t === 'e') {
-    title = ok ? 'Dobrze, pozycja jest równa' : 'Błąd: tu nie ma taktyki';
+    title = ok ? 'Correct, the position is equal' : 'Wrong: there is no tactic';
     const ev = (pos.cp >= 0 ? '+' : '−') + (Math.abs(pos.cp) / 100).toFixed(2);
-    detail = `Ocena <b>${ev}</b>. Dobre ruchy: <b>${pos.ok.join(', ')}</b>.` +
-      (pos.bait.length ? ` Kuszące, ale złe: <b>${pos.bait.slice(0, 4).join(', ')}</b>.` : '');
+    detail = `Evaluation <b>${ev}</b>. Good moves: <b>${pos.ok.join(', ')}</b>.` +
+      (pos.bait.length ? ` Tempting but bad: <b>${pos.bait.slice(0, 4).join(', ')}</b>.` : '');
   } else {
-    title = ok ? 'Rozwiązane' : 'Zły ruch';
-    link = `<a href="https://lichess.org/training/${pos.id.slice(2)}" target="_blank" rel="noopener">Zadanie na lichess</a>`;
-    detail = `Trudność zadania: <b>${pos.r}</b>.`;
-    if (!ok) extra = `<button class="btn small" data-act="solution">Pokaż rozwiązanie</button>`;
+    title = ok ? 'Solved' : 'Wrong move';
+    link = `<a href="https://lichess.org/training/${pos.id.slice(2)}" target="_blank" rel="noopener">Puzzle on lichess</a>`;
+    detail = `Puzzle rating: <b>${pos.r}</b>.`;
+    if (!ok) extra = `<button class="btn small" data-act="retry">Try again</button>
+      <button class="btn small" data-act="solution">Solution</button>`;
   }
   setPanel(`
     <div class="verdict ${ok ? 'good' : 'bad'}"><span class="icon">${ok ? '✓' : '✕'}</span>${title}
-      <span class="delta">${practice ? 'bez wpływu na ranking' : 'ranking ' + signed(delta)}</span></div>
+      <span class="delta">${practice ? 'unrated' : 'rating ' + signed(delta)}</span></div>
     <div class="note">${detail} ${link}</div>
-    <div class="btn-row">${extra}<button class="btn primary" data-act="next">Następna</button></div>`);
+    <div class="btn-row">${extra}<button class="btn primary" data-act="next">Next</button></div>`);
 }
 
 function playSolution() {
@@ -262,9 +276,10 @@ function playSolution() {
   const token = ++renderToken;
   if (tr.phase !== 'done') {      // giving up during practice
     tr.phase = 'done';
-    setPanel(`<div class="note">Rozwiązanie zadania (trudność <b>${pos.r}</b>).</div>
-      <div class="btn-row"><button class="btn small" data-act="solution">Pokaż ponownie</button>
-        <button class="btn primary" data-act="next">Następna</button></div>`);
+    setPanel(`<div class="note">Solution (puzzle rating <b>${pos.r}</b>).</div>
+      <div class="btn-row"><button class="btn small" data-act="retry">Try again</button>
+        <button class="btn small" data-act="solution">Replay</button>
+        <button class="btn primary" data-act="next">Next</button></div>`);
   }
   tr.game = new Chess(pos.fen);
   syncBoard(pos.last ? [pos.last.slice(0, 2), pos.last.slice(2, 4)] : undefined, false);
@@ -320,44 +335,44 @@ function renderProgress() {
   for (const p of positions) { total[p.t]++; if (seen.has(p.id)) done[p.t]++; }
 
   view.innerHTML = `
-    <h1>Postęp</h1>
+    <h1>Progress</h1>
     <div class="tiles">
-      <div class="tile"><div class="label">Dziś</div><div class="value">${days.get(todayKey)?.n || 0}</div><div class="sub">pozycji</div></div>
-      <div class="tile"><div class="label">Seria</div><div class="value">${cur}</div><div class="sub">dni z rzędu · rekord ${best}</div></div>
-      <div class="tile"><div class="label">Dni z treningiem</div><div class="value">${days.size}</div><div class="sub">z ${span} od startu</div></div>
-      <div class="tile"><div class="label">Dni opuszczone</div><div class="value">${missed}</div><div class="sub">${firstKey ? 'od ' + fmtDay(firstKey) : 'brak danych'}</div></div>
+      <div class="tile"><div class="label">Today</div><div class="value">${days.get(todayKey)?.n || 0}</div><div class="sub">positions</div></div>
+      <div class="tile"><div class="label">Streak</div><div class="value">${cur}</div><div class="sub">days in a row · best ${best}</div></div>
+      <div class="tile"><div class="label">Days trained</div><div class="value">${days.size}</div><div class="sub">of ${span} since start</div></div>
+      <div class="tile"><div class="label">Days missed</div><div class="value">${missed}</div><div class="sub">${firstKey ? 'since ' + fmtDay(firstKey) : 'no data yet'}</div></div>
     </div>
-    <h2>Kalendarz</h2>
+    <h2>Calendar</h2>
     <div class="card">
       <div class="cal-head">
-        <button id="prev" aria-label="Poprzedni miesiąc">‹</button>
+        <button id="prev" aria-label="Previous month">‹</button>
         <span class="month" id="month"></span>
-        <button id="nextm" aria-label="Następny miesiąc">›</button>
+        <button id="nextm" aria-label="Next month">›</button>
       </div>
       <div class="cal" id="cal"></div>
       <div class="legend">
-        <span>Pozycji:</span>
+        <span>Positions:</span>
         <span><i style="background:var(--seq-1)"></i>1–9</span>
         <span><i style="background:var(--seq-2)"></i>10–24</span>
         <span><i style="background:var(--seq-3)"></i>25–49</span>
         <span><i style="background:var(--seq-4)"></i>50+</span>
-        <span>✕ opuszczony</span>
+        <span>✕ missed</span>
       </div>
       <div class="day-detail note" id="detail"></div>
     </div>
-    <h2>Przerobiony materiał</h2>
+    <h2>Material covered</h2>
     <div class="card">
-      <div class="meter-row"><span>Zadania taktyczne</span><span>${done.p} / ${total.p}</span></div>
+      <div class="meter-row"><span>Tactics puzzles</span><span>${done.p} / ${total.p}</span></div>
       <div class="meter"><i style="width:${(100 * done.p) / (total.p || 1)}%"></i></div>
-      <div class="meter-row" style="margin-top:10px"><span>Pozycje równe</span><span>${done.e} / ${total.e}</span></div>
+      <div class="meter-row" style="margin-top:10px"><span>Equal positions</span><span>${done.e} / ${total.e}</span></div>
       <div class="meter"><i style="width:${(100 * done.e) / (total.e || 1)}%"></i></div>
     </div>`;
 
   const drawCal = () => {
     const y = calMonth.getFullYear(), m = calMonth.getMonth();
-    $('#month').textContent = calMonth.toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' });
+    $('#month').textContent = calMonth.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
     $('#nextm').disabled = y === today.getFullYear() && m === today.getMonth();
-    let html = ['pn', 'wt', 'śr', 'cz', 'pt', 'sb', 'nd'].map(d => `<div class="dow">${d}</div>`).join('');
+    let html = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map(d => `<div class="dow">${d}</div>`).join('');
     const lead = (new Date(y, m, 1).getDay() + 6) % 7;
     html += '<div></div>'.repeat(lead);
     const n = new Date(y, m + 1, 0).getDate();
@@ -366,8 +381,8 @@ function renderProgress() {
       const info = days.get(k);
       const inRange = firstKey && k >= firstKey && k <= todayKey;
       let mark = '<span class="mark"></span>', label = `${d}`;
-      if (info) { mark = `<span class="mark l${level(info.n)}"></span>`; label += `, ${info.n} pozycji`; }
-      else if (inRange && k !== todayKey) { mark = '<span class="mark">✕</span>'; label += ', opuszczony'; }
+      if (info) { mark = `<span class="mark l${level(info.n)}"></span>`; label += `, ${info.n} positions`; }
+      else if (inRange && k !== todayKey) { mark = '<span class="mark">✕</span>'; label += ', missed'; }
       const cls = ['day', k > todayKey || !inRange && !info ? 'out' : '', k === todayKey ? 'today' : '', k === calSel ? 'sel' : ''];
       html += `<button class="${cls.join(' ')}" data-k="${k}" aria-label="${label}">${d}${mark}</button>`;
     }
@@ -376,15 +391,15 @@ function renderProgress() {
   };
   const drawDetail = () => {
     const el = $('#detail');
-    if (!calSel) { el.textContent = 'Dotknij dnia, aby zobaczyć szczegóły.'; return; }
+    if (!calSel) { el.textContent = 'Tap a day to see details.'; return; }
     const info = days.get(calSel);
     if (info) {
-      el.innerHTML = `<b>${fmtDay(calSel)}</b>: ${info.n} pozycji, trafność ${pct(info.ok, info.n)}, ` +
-        `rozpoznanie ${pct(info.cls, info.n)}, ranking na koniec dnia ${info.rating}.`;
+      el.innerHTML = `<b>${fmtDay(calSel)}</b>: ${info.n} positions, accuracy ${pct(info.ok, info.n)}, ` +
+        `recognition ${pct(info.cls, info.n)}, rating at end of day ${info.rating}.`;
     } else if (firstKey && calSel > firstKey && calSel < todayKey) {
-      el.innerHTML = `<b>${fmtDay(calSel)}</b>: dzień opuszczony.`;
+      el.innerHTML = `<b>${fmtDay(calSel)}</b>: missed day.`;
     } else {
-      el.innerHTML = `<b>${fmtDay(calSel)}</b>: brak treningu.`;
+      el.innerHTML = `<b>${fmtDay(calSel)}</b>: no training.`;
     }
   };
   $('#prev').onclick = () => { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1); drawCal(); };
@@ -401,7 +416,7 @@ function renderProgress() {
 // ---------------------------------------------------------------- stats
 function ratingChart(el) {
   const pts = [START_RATING, ...state.attempts.map(a => a[5])];
-  if (pts.length < 3) { el.innerHTML = '<div class="empty">Wykres pojawi się po kilku pozycjach.</div>'; return; }
+  if (pts.length < 3) { el.innerHTML = '<div class="empty">The chart appears after a few positions.</div>'; return; }
   const W = el.clientWidth || 340, H = 190, L = 40, R = 12, T = 12, B = 22;
   const lo = Math.floor((Math.min(...pts) - 10) / 50) * 50;
   const hi = Math.ceil((Math.max(...pts) + 10) / 50) * 50;
@@ -415,10 +430,10 @@ function ratingChart(el) {
   }
   const path = pts.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
   el.innerHTML = `
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Ranking po kolejnych pozycjach">
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Rating by position">
       ${grid}
       <text class="axis" x="${L}" y="${H - 4}">start</text>
-      <text class="axis" x="${W - R}" y="${H - 4}" text-anchor="end">${pts.length - 1} pozycji</text>
+      <text class="axis" x="${W - R}" y="${H - 4}" text-anchor="end">${pts.length - 1} positions</text>
       <path class="line" d="${path}"/>
       <line class="cross" y1="${T}" y2="${H - B}" visibility="hidden"/>
       <circle class="dot" r="5" visibility="hidden"/>
@@ -431,7 +446,7 @@ function ratingChart(el) {
     const i = Math.max(0, Math.min(pts.length - 1, Math.round(((px - L) / (W - L - R)) * (pts.length - 1))));
     cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.setAttribute('visibility', 'visible');
     dot.setAttribute('cx', x(i)); dot.setAttribute('cy', y(pts[i])); dot.setAttribute('visibility', 'visible');
-    const when = i ? fmtDay(dayKey(new Date(state.attempts[i - 1][0]))) + ` · pozycja ${i}` : 'start';
+    const when = i ? fmtDay(dayKey(new Date(state.attempts[i - 1][0]))) + ` · position ${i}` : 'start';
     tip.innerHTML = `<b>${pts[i]}</b><br>${when}`;
     tip.hidden = false;
     const tx = (x(i) * rect.width) / W;
@@ -461,44 +476,44 @@ function renderStats() {
   const days = [...byDay().entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1)).slice(0, 14);
 
   view.innerHTML = `
-    <h1>Statystyki</h1>
+    <h1>Stats</h1>
     <div class="tiles">
-      <div class="tile hero"><div class="label">Ranking</div><div class="value">${Math.round(state.rating)}</div>
-        <div class="sub">najwyższy ${peak} · ostatnie 7 dni ${signed(weekDelta)}</div></div>
-      <div class="tile"><div class="label">Pozycje</div><div class="value">${A.length}</div><div class="sub">trafność ${pct(okAll, A.length)}</div></div>
-      <div class="tile"><div class="label">Średni czas</div><div class="value">${A.length ? Math.round(ms / A.length / 1000) + ' s' : '–'}</div><div class="sub">na pozycję</div></div>
+      <div class="tile hero"><div class="label">Rating</div><div class="value">${Math.round(state.rating)}</div>
+        <div class="sub">peak ${peak} · last 7 days ${signed(weekDelta)}</div></div>
+      <div class="tile"><div class="label">Positions</div><div class="value">${A.length}</div><div class="sub">accuracy ${pct(okAll, A.length)}</div></div>
+      <div class="tile"><div class="label">Average time</div><div class="value">${A.length ? Math.round(ms / A.length / 1000) + ' s' : '–'}</div><div class="sub">per position</div></div>
     </div>
-    <h2>Ranking po kolejnych pozycjach</h2>
+    <h2>Rating by position</h2>
     <div class="card"><div class="chart" id="chart"></div></div>
-    <h2>Rozpoznawanie</h2>
+    <h2>Recognition</h2>
     <div class="card"><table>
-      <tr><th></th><th>Liczba</th><th>Udział</th></tr>
-      <tr><td>Taktyka: rozpoznana</td><td>${s.p.cls}</td><td>${pct(s.p.cls, s.p.n)}</td></tr>
-      <tr><td>Taktyka: przeoczona</td><td>${s.p.n - s.p.cls}</td><td>${pct(s.p.n - s.p.cls, s.p.n)}</td></tr>
-      <tr><td>Taktyka: rozwiązana po rozpoznaniu</td><td>${s.p.ok}</td><td>${pct(s.p.ok, s.p.cls)}</td></tr>
-      <tr><td>Równa: oceniona poprawnie</td><td>${s.e.cls}</td><td>${pct(s.e.cls, s.e.n)}</td></tr>
-      <tr><td>Równa: fałszywy alarm</td><td>${s.e.n - s.e.cls}</td><td>${pct(s.e.n - s.e.cls, s.e.n)}</td></tr>
+      <tr><th></th><th>Count</th><th>Share</th></tr>
+      <tr><td>Tactic: spotted</td><td>${s.p.cls}</td><td>${pct(s.p.cls, s.p.n)}</td></tr>
+      <tr><td>Tactic: missed</td><td>${s.p.n - s.p.cls}</td><td>${pct(s.p.n - s.p.cls, s.p.n)}</td></tr>
+      <tr><td>Tactic: solved once spotted</td><td>${s.p.ok}</td><td>${pct(s.p.ok, s.p.cls)}</td></tr>
+      <tr><td>Equal: judged correctly</td><td>${s.e.cls}</td><td>${pct(s.e.cls, s.e.n)}</td></tr>
+      <tr><td>Equal: false alarm</td><td>${s.e.n - s.e.cls}</td><td>${pct(s.e.n - s.e.cls, s.e.n)}</td></tr>
     </table></div>
-    <h2>Ostatnie dni</h2>
+    <h2>Recent days</h2>
     <div class="card">${days.length ? `<table>
-      <tr><th>Dzień</th><th>Pozycje</th><th>Trafność</th><th>Ranking</th></tr>
+      <tr><th>Day</th><th>Positions</th><th>Accuracy</th><th>Rating</th></tr>
       ${days.map(([k, d]) => `<tr><td>${fmtDay(k)}</td><td>${d.n}</td><td>${pct(d.ok, d.n)}</td><td>${d.rating}</td></tr>`).join('')}
-    </table>` : '<div class="empty">Brak danych.</div>'}</div>
-    <h2>Dane</h2>
+    </table>` : '<div class="empty">No data yet.</div>'}</div>
+    <h2>Data</h2>
     <div class="data-actions">
-      <button class="btn small" id="export">Eksport</button>
+      <button class="btn small" id="export">Export</button>
       <button class="btn small" id="import">Import</button>
-      <button class="btn small danger" id="reset">Wyzeruj</button>
+      <button class="btn small danger" id="reset">Reset</button>
       <input type="file" id="file" accept="application/json" hidden>
     </div>
-    <p class="foot">Postęp jest zapisywany tylko w tej przeglądarce. Eksport tworzy plik kopii zapasowej, który można wczytać na innym urządzeniu.
-      Szachownica: chessground (GPL-3.0), reguły: chess.js, pozycje: baza lichess.org (CC0).</p>`;
+    <p class="foot">Progress is saved in this browser only. Export creates a backup file that you can import on another device.
+      Board: chessground (GPL-3.0), rules: chess.js, positions: lichess.org database (CC0).</p>`;
   ratingChart($('#chart'));
 
   $('#export').onclick = () => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(state)], { type: 'application/json' }));
-    a.download = `trening-taktyczny-${dayKey(new Date())}.json`;
+    a.download = `checkmate-backup-${dayKey(new Date())}.json`;
     a.click();
     URL.revokeObjectURL(a.href);
   };
@@ -509,35 +524,35 @@ function renderStats() {
     try {
       const s = JSON.parse(await file.text());
       if (s.v !== 1 || !Array.isArray(s.attempts) || typeof s.rating !== 'number') throw new Error('format');
-      if (!confirm(`Zastąpić obecny postęp danymi z pliku (${s.attempts.length} pozycji)?`)) return;
+      if (!confirm(`Replace current progress with the file's data (${s.attempts.length} positions)?`)) return;
       state = s; save(); renderStats();
-    } catch { alert('Nie udało się wczytać pliku: to nie jest kopia zapasowa tej aplikacji.'); }
+    } catch { alert('Could not import the file: it is not a backup from this app.'); }
   };
   $('#reset').onclick = () => {
-    if (!confirm('Usunąć cały postęp i ranking? Tej operacji nie da się cofnąć.')) return;
+    if (!confirm('Delete all progress and rating? This cannot be undone.')) return;
     state = { v: 1, rating: START_RATING, attempts: [], cur: null }; save(); renderStats();
   };
 }
 
 // ---------------------------------------------------------------- router
-const routes = { trening: renderTraining, postep: renderProgress, statystyki: renderStats };
+const routes = { train: renderTraining, progress: renderProgress, stats: renderStats };
 function route() {
   renderToken++;
-  const name = location.hash.replace('#/', '') in routes ? location.hash.replace('#/', '') : 'trening';
+  const name = location.hash.replace('#/', '') in routes ? location.hash.replace('#/', '') : 'train';
   for (const a of document.querySelectorAll('.tabs a')) a.classList.toggle('active', a.dataset.tab === name);
-  if (name !== 'trening') { tr.cg?.destroy(); tr.cg = null; }
+  if (name !== 'train') { tr.cg?.destroy(); tr.cg = null; }
   routes[name]();
   view.scrollTop = 0;
 }
 
 async function boot() {
-  view.innerHTML = '<div class="empty">Wczytywanie pozycji…</div>';
+  view.innerHTML = '<div class="empty">Loading positions…</div>';
   try {
     const res = await fetch('data/positions.json');
     if (!res.ok) throw new Error(res.status);
     positions = (await res.json()).positions;
   } catch (err) {
-    view.innerHTML = `<div class="empty">Nie udało się wczytać pozycji (${err.message}). Odśwież stronę.</div>`;
+    view.innerHTML = `<div class="empty">Could not load positions (${err.message}). Reload the page.</div>`;
     return;
   }
   window.addEventListener('hashchange', route);
