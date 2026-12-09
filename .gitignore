@@ -1,0 +1,6 @@
+# large source data, not needed by the site
+lichess_db_*
+out/
+scripts/.venv/
+__pycache__/
+wget-log
