@@ -2,12 +2,25 @@
 """Select equal positions that *look* tactical, as decoys for a puzzle set.
 
 Usage:
-  select_dynamic.py EVAL.jsonl.zst OUT.csv --puzzles PUZZLES.csv [--n 1000] [--max-gb N]
+  select_dynamic.py scan EVAL.jsonl.zst POOL.csv --puzzles PUZZLES.csv [--max-gb N]
+  select_dynamic.py pick POOL.csv OUT.csv --puzzles PUZZLES.csv [--n 1000]
+                         [--rounds K] [--predecessors IN.csv [--predecessors-out OUT.csv]]
+
+`scan` reads the whole eval database once and keeps the best candidates of
+every stratum. `pick` gives each puzzle its own look-alike from that pool.
+With --predecessors only candidates listed there are used: those with a real
+position one move earlier in the database (see find_predecessors.py), so that
+the site can show a real last move; --predecessors-out saves the rows of the
+chosen positions. --rounds K writes K look-alikes per puzzle instead of one:
+the shortlist to look up predecessors for.
+make_equal_set.sh runs the whole chain.
 
 Training use: the output is mixed with real puzzles and the solver must first
 decide "tactic or equal". So the equal positions must
-  * really be equal (|eval| <= MAX_CP, no only-move rescue: at least two
-    moves within ONLY_GAP of each other),
+  * really be equal (|eval| <= MAX_CP) in more than one way: the second best
+    move is within OK_MARGIN of the best and inside the equal range itself.
+    A position with a single equalising move is a find-the-only-move task,
+    not an equal position,
   * not be recognisable by side features: they are drawn stratum by stratum
     so that piece count, material balance, amount of loose material and
     "in check" follow the same distribution as the puzzle set,
@@ -22,15 +35,15 @@ import subprocess
 import sys
 import time
 import zlib
-from collections import Counter
+from collections import defaultdict
 from multiprocessing import Pool
 
 import chess
 import orjson
 
 MAX_CP = 50          # |eval| limit, centipawns
-ONLY_GAP = 50        # best - second best must not exceed this (no only-moves)
-OK_MARGIN = 30       # moves within this of the best count as acceptable answers
+OK_MARGIN = 30       # moves within this of the best count as acceptable answers;
+                     # there must be at least two (no only-moves)
 FAIL_MARGIN = 100    # a tempting move this much worse than best is "bait"
 MIN_DEPTH = 24       # engine depth required to trust the eval
 MIN_PVS = 3
@@ -138,7 +151,7 @@ def score_position(fen, ev):
     if len(ranked) < MIN_PVS:
         return None
     best_mv, s_best = ranked[0]
-    if s_best - ranked[1][1] > ONLY_GAP:
+    if s_best - ranked[1][1] > OK_MARGIN or ranked[1][1] < -MAX_CP:
         return None
     s_floor = ranked[-1][1]          # unlisted moves score at most this
 
@@ -174,13 +187,17 @@ def score_position(fen, ev):
     total = 80 * min(bait_w, 2) / 2 + 20 * best_quiet
 
     ok = [m for m, s in ranked if s_best - s <= OK_MARGIN]
-    pawn_key = f"{int(board.pieces(chess.PAWN, True))}-{int(board.pieces(chess.PAWN, False))}"
     return (round(total, 2), fen, sign * s_best, ev['depth'],
             ' '.join(m.uci() for m in ok), ' '.join(board.san(m) for m in ok),
             ' '.join(board.san(m) for m in bait), ' '.join(san), ' '.join(line),
             bait_w, int(best_quiet), caps, checks, loose_value(board),
             material(board, board.turn), chess.popcount(board.occupied),
-            int(board.is_check()), pawn_key, stratum(board))
+            int(board.is_check()), pawn_key(board), stratum(board))
+
+
+def pawn_key(board):
+    """Pawn structure: the final set has no two positions sharing one."""
+    return f"{int(board.pieces(chess.PAWN, True))}-{int(board.pieces(chess.PAWN, False))}"
 
 
 def process_chunk(chunk):
@@ -262,7 +279,7 @@ def puzzle_targets(path, n):
             })
     rng = random.Random(0)
     rng.shuffle(targets)
-    return targets[:n]
+    return targets[:n] if n else targets
 
 
 def pawn_on_seventh(placement, white_to_move):
@@ -291,19 +308,37 @@ FIELDS = ['FEN', 'EvalCp', 'Depth', 'SideToMove', 'AcceptableMovesUCI',
           'LooseValue', 'MaterialStm', 'Men', 'InCheck']
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('src')
-    ap.add_argument('out')
-    ap.add_argument('--puzzles', required=True)
-    ap.add_argument('--n', type=int, default=1000)
-    ap.add_argument('--max-gb', type=float, default=0, help='stop after N GB decompressed')
-    ap.add_argument('--keep', type=int, default=3000, help='candidates kept per stratum')
-    ap.add_argument('--workers', type=int, default=10)
-    a = ap.parse_args()
+def write_rows(path, rows):
+    rows = sorted(rows, key=lambda r: zlib.crc32(r[1].encode()))
+    with open(path, 'w', newline='') as f:
+        w = csv.writer(f, lineterminator='\n')
+        w.writerow(FIELDS)
+        for r in rows:
+            (total, fen, cp, depth, ok_uci, ok_san, bait_san, san, uci, bait_w,
+             quiet, caps, checks, loose, mat, men, chk, _, _) = r
+            w.writerow([fen, cp, depth, fen.split()[1], ok_uci, ok_san, bait_san,
+                        san, uci, total, bait_w, quiet, caps, checks,
+                        loose, mat, men, chk])
 
-    targets = puzzle_targets(a.puzzles, a.n)
-    heaps = {t['stratum']: [] for t in targets}
+
+def read_rows(path):
+    """Candidates as score_position() returns them, from a csv of write_rows()."""
+    rows = []
+    with open(path, newline='') as f:
+        for d in csv.DictReader(f):
+            b = chess.Board(d['FEN'])
+            rows.append((float(d['Score']), d['FEN'], int(d['EvalCp']), int(d['Depth']),
+                         d['AcceptableMovesUCI'], d['AcceptableMovesSAN'], d['BaitMovesSAN'],
+                         d['BestLineSAN'], d['BestLineUCI'], float(d['BaitWeight']),
+                         int(d['BestIsQuiet']), int(d['Captures']), int(d['Checks']),
+                         float(d['LooseValue']), int(d['MaterialStm']), int(d['Men']),
+                         int(d['InCheck']), pawn_key(b), stratum(b)))
+    return rows
+
+
+def scan(a):
+    strata = {t['stratum'] for t in puzzle_targets(a.puzzles, 0)}
+    heaps = {k: [] for k in strata}
 
     proc = subprocess.Popen(['zstd', '-dc', a.src], stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, bufsize=0)
@@ -330,9 +365,16 @@ def main():
                 print(f"{time.time()-t0:7.0f}s lines={tot:,} equal={tot_eq:,} "
                       f"cand={tot_cand:,}", file=sys.stderr, flush=True)
     proc.kill()
+    kept = [item[2] for heap in heaps.values() for item in heap]
+    write_rows(a.out, kept)
+    print(f"done {time.time()-t0:.0f}s lines={tot:,} equal={tot_eq:,} "
+          f"cand={tot_cand:,} kept={len(kept)} strata={len(heaps)}", file=sys.stderr)
 
-    pools = {k: [it[2] for it in h] for k, h in heaps.items()}
-    used_fens = set()
+
+def match(targets, pools, banned):
+    """One candidate per puzzle target: the closest unused one of its stratum.
+    Returns the candidates and how many had to come from another stratum."""
+    used_fens = set(banned)
     used_pawns = set()
     picked = []
     unmatched = []
@@ -353,25 +395,68 @@ def main():
         return True
 
     for t in targets:
-        if not take(t, pools[t['stratum']]):
+        if not take(t, pools.get(t['stratum'], ())):
             unmatched.append(t)
     everything = [r for pool in pools.values() for r in pool]
-    for t in unmatched:
-        take(t, everything)
+    outside = sum(take(t, everything) for t in unmatched)
+    return picked, outside, len(unmatched) - outside
 
-    picked.sort(key=lambda r: zlib.crc32(r[1].encode()))
-    with open(a.out, 'w', newline='') as f:
-        w = csv.writer(f, lineterminator='\n')
-        w.writerow(FIELDS)
-        for r in picked:
-            (total, fen, cp, depth, ok_uci, ok_san, bait_san, san, uci, bait_w,
-             quiet, caps, checks, loose, mat, men, chk, _, _) = r
-            w.writerow([fen, cp, depth, fen.split()[1], ok_uci, ok_san, bait_san,
-                        san, ' '.join(uci), total, bait_w, quiet, caps, checks,
-                        loose, mat, men, chk])
-    print(f"done {time.time()-t0:.0f}s lines={tot:,} equal={tot_eq:,} "
-          f"cand={tot_cand:,} picked={len(picked)} strata={len(heaps)} "
-          f"matched_outside_stratum={len(unmatched)}", file=sys.stderr)
+
+def pick(a):
+    targets = puzzle_targets(a.puzzles, a.n)
+    rows = read_rows(a.pool)
+    n_pool = len(rows)
+    predecessors = []
+    if a.predecessors:
+        with open(a.predecessors, newline='') as f:
+            predecessors = list(csv.DictReader(f))
+        real = {d['FEN'] for d in predecessors}
+        rows = [r for r in rows if r[1] in real]
+    pools = defaultdict(list)
+    for r in rows:
+        pools[r[-1]].append(r)
+    picked = []
+    outside = missing = 0
+    for _ in range(a.rounds):
+        got, out, miss = match(targets, pools, {r[1] for r in picked})
+        picked += got
+        outside += out
+        missing += miss
+    write_rows(a.out, picked)
+    if a.predecessors_out:
+        chosen = {r[1] for r in picked}
+        with open(a.predecessors_out, 'w', newline='') as f:
+            w = csv.DictWriter(f, ['FEN', 'PreFEN', 'Move'], lineterminator='\n')
+            w.writeheader()
+            w.writerows(d for d in predecessors if d['FEN'] in chosen)
+    print(f"pool={n_pool} usable={len(rows)} picked={len(picked)} "
+          f"matched_outside_stratum={outside} unmatched={missing}", file=sys.stderr)
+    if missing:
+        sys.exit(1)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    sp = sub.add_parser('scan')
+    sp.add_argument('src')
+    sp.add_argument('out')
+    sp.add_argument('--puzzles', required=True)
+    sp.add_argument('--max-gb', type=float, default=0, help='stop after N GB decompressed')
+    sp.add_argument('--keep', type=int, default=3000, help='candidates kept per stratum')
+    sp.add_argument('--workers', type=int, default=10)
+    sp.set_defaults(run=scan)
+    pp = sub.add_parser('pick')
+    pp.add_argument('pool')
+    pp.add_argument('out')
+    pp.add_argument('--puzzles', required=True)
+    pp.add_argument('--n', type=int, default=1000)
+    pp.add_argument('--rounds', type=int, default=1, help='look-alikes per puzzle')
+    pp.add_argument('--predecessors', help='use only positions listed in this csv')
+    pp.add_argument('--predecessors-out', help='write the rows of the chosen positions here')
+    pp.set_defaults(run=pick)
+    a = ap.parse_args()
+    a.run(a)
 
 
 if __name__ == '__main__':

@@ -42,6 +42,7 @@ let renderToken = 0;          // invalidates timers of a view that was left
 
 // ---------------------------------------------------------------- training
 const tr = { pos: null, game: null, cg: null, phase: null, step: 0, t0: 0, practice: false };
+const INTRO_DELAY = 500;      // ms the position before the opponent's move stays on the board
 
 function pickNext() {
   const lastSeen = new Map();
@@ -68,6 +69,7 @@ function legalDests(game) {
   return dests;
 }
 const colorOf = game => (game.turn() === 'w' ? 'white' : 'black');
+const lastMoveOf = pos => (pos.last ? [pos.last.slice(0, 2), pos.last.slice(2, 4)] : undefined);
 
 function syncBoard(lastMove, movable) {
   const { game, cg } = tr;
@@ -104,17 +106,19 @@ function startPosition(pos) {
   state.cur = pos.id;
   save();
   const game = new Chess(pos.fen);
-  Object.assign(tr, { pos, game, phase: 'classify', step: 0, t0: performance.now(), practice: false });
+  // As on lichess, the board starts one move earlier and the opponent's move is played out.
+  const intro = Boolean(pos.pre && pos.last);
+  Object.assign(tr, { pos, game, phase: intro ? 'intro' : 'classify', step: 0, t0: performance.now(), practice: false });
   const color = colorOf(game);
   const boardEl = $('#board');
   $('.promo')?.remove();
   tr.cg?.destroy();
   tr.cg = Chessground(boardEl, {
-    fen: pos.fen,
+    fen: intro ? pos.pre : pos.fen,
     orientation: color,
     turnColor: color,
-    lastMove: pos.last ? [pos.last.slice(0, 2), pos.last.slice(2, 4)] : undefined,
-    check: game.isCheck() ? color : false,
+    lastMove: intro ? undefined : lastMoveOf(pos),
+    check: !intro && game.isCheck() ? color : false,
     coordinates: true,
     animation: { enabled: true, duration: 220 },
     highlight: { lastMove: true, check: true },
@@ -129,6 +133,14 @@ function startPosition(pos) {
       <button class="btn" data-act="tactic">Tactic</button>
       <button class="btn" data-act="equal">Equal</button>
     </div>`);
+  if (!intro) return;
+  const token = renderToken;
+  setTimeout(() => {
+    if (token !== renderToken) return;
+    syncBoard(lastMoveOf(pos), false);
+    tr.phase = 'classify';
+    tr.t0 = performance.now();      // the clock starts once the position is on the board
+  }, INTRO_DELAY);
 }
 
 function setPanel(html) {
@@ -145,7 +157,7 @@ const actions = {
     if (tr.phase !== 'classify') return;
     if (tr.pos.t === 'e') return finish(false, false);
     tr.phase = 'solve';
-    syncBoard(tr.pos.last ? [tr.pos.last.slice(0, 2), tr.pos.last.slice(2, 4)] : undefined, true);
+    syncBoard(lastMoveOf(tr.pos), true);
     const color = colorOf(tr.game);
     setPanel(`<div class="prompt"><span class="side-dot ${color}"></span>Yes, there is a tactic. Find it.</div>
       <div class="note">Make your move on the board.</div>`);
@@ -157,7 +169,7 @@ const actions = {
     const delta = record(false, false);
     tr.phase = 'solve';
     tr.practice = true;
-    syncBoard(tr.pos.last ? [tr.pos.last.slice(0, 2), tr.pos.last.slice(2, 4)] : undefined, true);
+    syncBoard(lastMoveOf(tr.pos), true);
     setPanel(`
       <div class="verdict bad"><span class="icon">✕</span>Wrong: there was a tactic
         <span class="delta">rating ${signed(delta)}</span></div>
@@ -174,7 +186,7 @@ const actions = {
     tr.step = 0;
     tr.phase = 'solve';
     tr.practice = true;
-    syncBoard(tr.pos.last ? [tr.pos.last.slice(0, 2), tr.pos.last.slice(2, 4)] : undefined, true);
+    syncBoard(lastMoveOf(tr.pos), true);
     setPanel(`<div class="prompt"><span class="side-dot ${colorOf(tr.game)}"></span>Try again</div>
       <div class="note">Unrated: this attempt does not affect your rating.</div>
       <div class="btn-row"><button class="btn small" data-act="solution">Show solution</button>
@@ -282,7 +294,7 @@ function playSolution() {
         <button class="btn primary" data-act="next">Next</button></div>`);
   }
   tr.game = new Chess(pos.fen);
-  syncBoard(pos.last ? [pos.last.slice(0, 2), pos.last.slice(2, 4)] : undefined, false);
+  syncBoard(lastMoveOf(pos), false);
   let i = 0;
   const stepOnce = () => {
     if (token !== renderToken || i >= pos.sol.length) return;
